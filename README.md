@@ -106,6 +106,7 @@ For reference, the injected words are MIPS instructions:
 - **Real-time speed is preserved** for movement, combat, physics and animation: the simulation step and the frame rate change together.
 - **Integer-tick timers may run faster.** Timers that compare the frame counter against a fixed integer threshold (some hitstun, invulnerability and effect durations) are not doubled and can run up to **2x faster** in real time. This is a limitation of the engine, not of the patch.
 - A few visual effects (fades, particles) can look different at 60 FPS even when the logic runs at 1x.
+- Loading screens and the boot path keep their original pacing (2 vblanks), because their wait code is intentionally left untouched.
 - 60 FPS doubles the rendering workload. On a weak device, use the native 30 FPS instead.
 
 ### The `30 FPS [Default]` block
@@ -294,6 +295,7 @@ Como referencia, las palabras inyectadas son instrucciones MIPS:
 - **La velocidad en tiempo real se conserva** en movimiento, combate, físicas y animación: el paso de simulación y la tasa de frames cambian juntos.
 - **Los temporizadores de ticks enteros pueden ir más rápido.** Los temporizadores que comparan el contador de frames contra un umbral entero fijo (algunos hitstun, invulnerabilidad y duraciones de efectos) no se duplican y pueden ir hasta **2x más rápido** en tiempo real. Es una limitación del motor, no del parche.
 - Algunos efectos visuales (fundidos, partículas) pueden verse distintos a 60 FPS aunque la lógica vaya a 1x.
+- Las pantallas de carga y el arranque conservan su ritmo original (2 vblanks), porque su código de espera se deja intacto a propósito.
 - 60 FPS duplica la carga de renderizado. En un dispositivo débil, usa los 30 FPS nativos.
 
 ### El bloque `30 FPS [Predeterminado]`
