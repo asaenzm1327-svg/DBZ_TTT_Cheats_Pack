@@ -251,5 +251,6 @@ Antes de emitir cada linea se comprueba contra el EBOOT:
 
 Si una sola comprobacion falla, el script aborta sin generar el INI.
 
-El bloque "30 FPS [Default]" reutiliza exactamente las palabras originales
-leidas del EBOOT, de modo que tambien sirve como restauracion verificada.
+El bloque "30 FPS [Default]" / "30 FPS [Predeterminado]" reutiliza exactamente
+las palabras originales leidas del EBOOT, de modo que tambien sirve como
+restauracion verificada.
