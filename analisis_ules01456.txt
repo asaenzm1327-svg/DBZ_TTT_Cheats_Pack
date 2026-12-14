@@ -1,0 +1,255 @@
+================================================================================
+ DRAGON BALL Z: TENKAICHI TAG TEAM - EUR (ULES-01456 v1.00)
+ PARCHE 60 FPS + CODIGOS VERIFICADOS - ANALISIS TECNICO
+================================================================================
+
+Archivo analizado : ULES01456_EBOOT.BIN (ELF desencriptado, MIPS32 little-endian)
+SHA-256           : 21ac105c94e24d91014f4bb881f8d362afd034e3ee53945e183c01f8c0f769b0
+Tamano            : 2.667.616 bytes
+Entrada ELF       : 0x08804040
+Region / version  : Europe, v1.00 (ULES-01456)
+FPS nativo        : 30 FPS (2 vblanks por frame sobre una pantalla de 60 Hz)
+
+
+--------------------------------------------------------------------------------
+1. MAPA DE MEMORIA Y FORMULA CWCheat
+--------------------------------------------------------------------------------
+Segmentos PT_LOAD del EBOOT:
+
+  Segmento  Archivo    Direccion virtual   Tamano     
+  --------- ---------- ------------------- -----------
+  #0        0x001018   0x08804040          0x27D61D
+  #1        0x27F000   0x08AEFD30          0x84 (memsz 0x76CDC)
+
+La seccion .text comienza en 0x08804040; la base del modulo es 0x08804000
+(los primeros 0x40 bytes los completa el cargador).
+
+Direccion CWCheat de una instruccion:
+
+  CW = 0x20000000 + (vaddr_ELF - 0x08800000)
+
+Ejemplo: la espera de vblanks en 0x08837DAC -> _L 0x20037DAC.
+Nota: esta EBOOT tiene p_offset != p_vaddr - 0x08804000, por lo que NO se debe
+usar "offset de archivo + 0x20004000"; hay que mapear con los PT_LOAD.
+
+
+--------------------------------------------------------------------------------
+2. IMPORTS: sceDisplay
+--------------------------------------------------------------------------------
+Tabla de imports resuelta en 0x08A663E4 (entradas de 20 bytes, NIDs de 4 bytes,
+stubs de 8 bytes). Modulos: Kernel_Library, LoadExecForUser, ModuleMgrForUser,
+StdioForUser, SysMemUserForUser, ThreadManForUser, UtilsForUser,
+sceSuspendForUser, sceCtrl, sceDisplay y sceGe_user.
+
+sceDisplay (tabla de NIDs en 0x08A671E8, stubs desde 0x08A66B7C):
+
+  0x08A66B7C  0E20F177  sceDisplaySetMode
+  0x08A66B84  289D82FE  sceDisplaySetFrameBuf
+  0x08A66B8C  46F186C3  sceDisplayWaitVblankStartCB
+  0x08A66B94  77ED8B3A  sceDisplayWaitVblankStartMulti   <-- espera del juego
+  0x08A66B9C  984C27E7  sceDisplayWaitVblankStart
+  0x08A66BA4  9C6EAAD7  sceDisplayGetVcount
+
+Los stubs 0x08A666B4 - 0x08A6672C son funciones vacias (jr $ra; nop). Las
+llamadas del bucle principal a esos stubs pasan el contador de frames como
+argumento, pero no lo consumen: son inertes.
+
+
+--------------------------------------------------------------------------------
+3. COMO LIMITA EL MOTOR A 30 FPS
+--------------------------------------------------------------------------------
+Inicializacion (funcion de arranque del render):
+
+  0x08837904   ori  s2, zero, 2          ; s2 = 2 vblanks
+  0x08837878   sw   s2, -0x7034(a0)      ; global 0x08A88FCC = 2
+
+Bucle principal / dispatcher (0x08837C34, llamado desde 0x08804728 y 0x089C0998):
+
+  0x08837C78   ori  s0, zero, 2          ; valor esperado en las comprobaciones
+  0x08837DAC   lw   a0, -0x7034(s1)      ; a0 = 2 (0x08A88FCC)
+  0x08837DB4   lw   a3, -0x702c(a2)      ; acumulador 0x08A88FD4
+  0x08837DB8   addu a1, a3, a0           ; acumulador += contador
+  0x08837DBC   jal  0x08A66B94           ; sceDisplayWaitVblankStartMulti(2)
+  0x08837DC0   sw   a1, -0x702c(a2)
+
+Es decir: cada iteracion del bucle espera 2 vblanks (2 x 16,666 ms = 33,3 ms)
+-> 30 iteraciones/segundo. No hay un delta-time global: el motor es de paso
+fijo y avanza la simulacion una vez por iteracion.
+
+Getter del contador de frames (0x08837AD8):
+
+  0x08837AD8   lui  a0, 0x8a8
+  0x08837ADC   jr   ra
+  0x08837AE0   lw   v0, -0x7034(a0)      ; devuelve 2
+
+Tiene 391 llamadores; practicamente todos suman ese valor a contadores propios
+(por ejemplo 0x08831F98 suma a 0x08A88CC4). Es el "tick" logico del motor.
+
+Getter del acumulador (0x08837AE4) -> 0x08A88FD4. Solo dos consumidores:
+  0x0880CF0C: divu v0, 60 y multiplica por 1/60 -> reloj en tiempo real
+  0x089C0B70: usa los bits crudos
+
+Otra ruta de espera, 0x08837B40 (solo usada por los bucles de carga
+0x0883FD68 / 0x08840230), espera en 0x08837BBC leyendo el mismo global. Se deja
+intacta: durante la carga el juego sigue a 2 vblanks.
+
+
+--------------------------------------------------------------------------------
+4. POR QUE EL CODIGO DE 60 FPS DE UNA SOLA LINEA NO SIRVE
+--------------------------------------------------------------------------------
+El codigo comunitario de la version USA (_L 0x202B7EC8 0x34040001) solo
+sustituye la carga del argumento de espera por "li a0,1". Es decir, hace que el
+bucle espere 1 vblank (60 iteraciones/s), pero:
+
+  - el global 0x08A88FCC sigue valiendo 2;
+  - el getter 0x08837AD8 sigue devolviendo 2;
+  - los 391 llamadores siguen sumando 2 por iteracion, ahora 120 por segundo;
+  - el timestep sigue siendo 1/30.
+
+Resultado: los contadores de animacion y de logica avanzan el doble y la
+simulacion va a 2x (o los temporizadores se disparan). Es el fallo clasico de
+ese codigo.
+
+El parche correcto ajusta las DOS caras de la moneda:
+
+  0x08837DAC   lw a0,-0x7034(s1)  ->  li a0,1     ; esperar 1 vblank (60 Hz)
+  0x08837AE0   lw v0,-0x7034(a0)  ->  li v0,1     ; el reloj logico avanza 1
+
+Se deja el global 0x08A88FCC = 2 a proposito para no tocar el cargador
+(0x08837BAC) ni el bootstrap (0x08837B40), que siguen esperando 2 vblanks.
+Las otras lecturas directas del global (0x08837E30/E50/E70/EA4) solo alimentan
+los stubs vacios y no afectan al gameplay.
+
+
+--------------------------------------------------------------------------------
+5. TIMESTEP: 1/30 -> 1/60
+--------------------------------------------------------------------------------
+El motor no tiene un delta-time global. Construye el paso de 1/30 en el sitio
+de uso con:
+
+  lui  rX, 0x3D08
+  ori  rX, rX, 0x8889        ; 0x3D088889 = 1/30
+
+1/60 es 0x3C888889. Como ambas constantes comparten la mitad baja 0x8889,
+basta cambiar el lui:
+
+  lui  rX, 0x3D08  ->  lui  rX, 0x3C88
+
+Censo completo: 31 instrucciones "lui 0x3D08" en .text. Se parchean 27 y se
+excluyen 4:
+
+  EXCLUIDO 0x08860F10  fade alfa por distancia (visual, no simulacion)
+  EXCLUIDO 0x08886990  impacto/efecto no identificado
+  EXCLUIDO 0x089B78AC  rampa de arranque/UI, solo llamada desde 0x08806AA4
+  EXCLUIDO 0x0896FBD0  instruccion muerta (se sobrescribe inmediatamente)
+
+Los 27 sitios parcheados (direccion ELF):
+
+  0x0888A76C  0x0888AB90  0x088961C0  0x0889E584  0x088AD1F4
+  0x088BECB4  0x088BEECC  0x088D1920  0x088DF06C  0x089150F0
+  0x08915130  0x08915170  0x089151B0  0x08915E14  0x08917178
+  0x0891727C  0x0893D2E4  0x089A0150  0x089A12C0  0x089A1D6C
+  0x089A1DD8  0x089A21D8  0x089A4094  0x089AD500  0x089B0440
+  0x089B2F0C  0x089C5E5C
+
+Caso especial 0x088D1920: no tiene un "ori 0x8889" contiguo porque el lui esta
+en el delay slot de "bnez a1, 0x088D1950" (0x088D191C). En la ruta tomada, el
+valor se completa con "ori a1,a1,0x8889" en 0x088D1958 y se resta de 0x4E4(s0)
+(contador de tiempo restante). En la ruta no tomada, el delay slot del salto
+0x088D1924 (0x088D1928, "andi a1,a0,2") sobrescribe a1, asi que el cambio no
+afecta a nada mas. Se incluye.
+
+Comprobacion de la animacion: en 0x0889640C el tiempo de animacion es
+"contador_de_frames_del_modelo x 1/30"; con 1/60 y el contador avanzando a
+60 Hz el movimiento sigue en tiempo real.
+
+No se parchean las divisiones por 30 (0x0889281C, 0x088F0500, 0x0899F588,
+0x0899F5A4, 0x0899F610, 0x0899F62C, 0x0899F68C, 0x0899F6EC, 0x0899F88C,
+0x089A1894): son divisores de estadisticas/visualizacion y no esta demostrado
+que representen el paso de simulacion.
+
+
+--------------------------------------------------------------------------------
+6. CONSTANTES 30.0f EMPAREJADAS CON 1/30
+--------------------------------------------------------------------------------
+De las ~70 instrucciones "lui 0x41F0" (30.0f) del EBOOT, solo 3 comparten
+funcion con un 1/30 parcheado y convierten cantidad <-> frames. Se cambian a
+60.0f (0x4270) para conservar la cantidad en tiempo real:
+
+  0x08915E40  rate = cantidad / (duracion * 30)        -> / (duracion * 60)
+  0x089A016C  frames = trunc(duracion * 30); v0 = 30000/frames
+                                                       -> frames x 60; v0/2
+  0x089B0468  rate = 1.0 / (duracion * 30)             -> / (duracion * 60)
+
+Las ~67 restantes son conversiones de segundos o datos de autor y no se tocan.
+
+Total del bloque 60 FPS: 32 escrituras de 32 bits
+  2 instrucciones de pacing + 27 constantes 1/30 + 3 constantes 30.0f
+
+
+--------------------------------------------------------------------------------
+7. CODIGOS DE JUGABILIDAD: QUE SE ACEPTO Y QUE SE DESCARTO
+--------------------------------------------------------------------------------
+Base comunitaria analizada: CWCheat Database Plus, seccion ULES-01456 (EUR).
+Solo contiene 6 entradas, casi todas con punteros dinamicos (tipo 6):
+
+  "100% Of The Whole Collection Of Props"
+  "All Character"
+  "All Items Sell Stores"
+  "D Point"
+  "D Point 9999999 v2"
+  una entrada auxiliar
+
+Se descartaron TODAS las entradas con _L 0x6027F708 ... porque, con la semantica
+de puntero tipo 6 de PPSSPP, las lineas siguientes se interpretan como valores
+y no como desplazamientos: escribirian palabras como 0xC4FDF000, 0x01010101,
+0x00000101, etc. en direcciones de heap arbitrarias. Son codigos corruptos o
+pensados para otra version; no son verificables contra el EBOOT y pueden
+corromper la partida.
+
+" D Point 9999999 v2" (0xF8B34C04) tambien se descarto por sospechoso.
+
+Se conserva una unica escritura fija de RAM:
+
+  _C0 D Points 9999999
+  _L 0x20DB60C4 0x0098967F
+
+  - 0x0098967F = 9.999.999.
+  - 0x08DB60C4 esta fuera de los segmentos del EBOOT: es una direccion de
+    heap/partida en tiempo de ejecucion, no una instruccion, por lo que no se
+    puede verificar estaticamente. Se documenta como codigo de RAM de la
+    comunidad, no como parche de codigo verificado.
+
+
+--------------------------------------------------------------------------------
+8. LIMITACIONES RESIDUALES
+--------------------------------------------------------------------------------
+- Temporizadores internos basados en "ticks" enteros (hitstun, invulnerabilidad,
+  duracion de ciertos efectos) que comparan el contador de frames contra un
+  umbral fijo no se duplican: pueden avanzar hasta 2x mas rapido en tiempo real.
+- Efectos que usan los 4 sitios 1/30 excluidos mantienen su ritmo original.
+- Algunos efectos visuales (fundidos, particulas) pueden verse distintos a
+  60 FPS aunque la logica vaya a velocidad 1x.
+- El parche esta pensado para PPSSPP (y CWCheat en PSP real). Requiere que el
+  JIT invalide las instrucciones parcheadas al escribir; PPSSPP lo hace.
+- No se incluyen archivos del juego.
+
+
+--------------------------------------------------------------------------------
+9. VERIFICACION
+--------------------------------------------------------------------------------
+Script: build_60fps.py (Python 3) + Capstone MIPS32 LE.
+
+Antes de emitir cada linea se comprueba contra el EBOOT:
+  - la palabra original de las 2 instrucciones de pacing;
+  - que los 27 sitios sean "lui" con inmediato 0x3D08 y que el 1/30 se
+    construya de verdad con "ori 0x8889" (o la ruta especial 0x088D1920);
+  - que los 3 sitios de 30.0f sean "lui 0x41F0" y tengan un 1/30 a menos de
+    0x100 bytes (misma funcion);
+  - que la inicializacion nativa escriba 2 ("ori s2,zero,2" + "sw s2,-0x7034");
+  - que no haya direcciones duplicadas y que el bloque tenga 32 lineas.
+
+Si una sola comprobacion falla, el script aborta sin generar el INI.
+
+El bloque "30 FPS [Default]" reutiliza exactamente las palabras originales
+leidas del EBOOT, de modo que tambien sirve como restauracion verificada.
