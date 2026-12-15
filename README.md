@@ -49,46 +49,21 @@ The patch changes **both** sides of the loop:
 1. The wait loads `1` instead of the global, so the loop runs at 60 Hz.
 2. The frame-count getter returns `1`, so all 391 counter consumers advance once per rendered frame (60 units/s), matching the new rate.
 3. All 27 real `1/30` timestep constants become `1/60` (`0x3C888889`), so the simulation advances by the correct amount per iteration.
-4. The 3 `30.0f` constants that are paired with a `1/30` in the same function become `60.0f`, keeping their amount/frames conversions in real time.
+4. The 3 `30.0f` constants paired with a `1/30` in the same function become `60.0f`.
+5. **v1.1 audit:** 35 additional `30.0f` constants used in `seconds -> frames` / per-frame rate conversions (`mul.s` by 30.0 plus `trunc/cvt.w`, or `mul.s` by 30.0 feeding a `div.s` rate) are changed to `60.0f`. This keeps those frame-count/rate conversions in real time at 60 FPS (a source of "slightly fast" combat/movement timing).
 
 Because `timestep x FPS` stays equal to 1, combat, physics and animations keep their original speed. The global `0x08A88FCC` is deliberately **left at 2**: the boot loader (`0x08837B40`) and the loading loops keep waiting 2 vblanks, so loading screens and boot stay untouched.
 
-The complete block is **32 fixed 32-bit writes**, all verified against the EBOOT before being emitted:
+The complete block is **68 fixed 32-bit writes** (2 pacing + 28 `1/30` + 38 `30.0f`), all verified against the EBOOT before being emitted:
 
-| CW address | Original | 60 FPS | Purpose |
-|---|---|---|---|
-| `0x20037AE0` | `0x8C828FCC` | `0x24020001` | getter returns 1 (`li v0,1`) |
-| `0x20037DAC` | `0x8E248FCC` | `0x24040001` | wait 1 vblank (`li a0,1`) |
-| `0x2008A76C` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x2008AB90` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x200961C0` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x2009E584` | `0x3C053D08` | `0x3C053C88` | `1/30` → `1/60` |
-| `0x200AD1F4` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x200BECB4` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x200BEECC` | `0x3C053D08` | `0x3C053C88` | `1/30` → `1/60` |
-| `0x200D1920` | `0x3C053D08` | `0x3C053C88` | `1/30` → `1/60` (delay-slot case) |
-| `0x200DF06C` | `0x3C053D08` | `0x3C053C88` | `1/30` → `1/60` |
-| `0x201150F0` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x20115130` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x20115170` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x201151B0` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x20115E14` | `0x3C053D08` | `0x3C053C88` | `1/30` → `1/60` |
-| `0x20117178` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x2011727C` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x2013D2E4` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x201A0150` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x201A12C0` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x201A1D6C` | `0x3C063D08` | `0x3C063C88` | `1/30` → `1/60` |
-| `0x201A1DD8` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x201A21D8` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x201A4094` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x201AD500` | `0x3C063D08` | `0x3C063C88` | `1/30` → `1/60` |
-| `0x201B0440` | `0x3C053D08` | `0x3C053C88` | `1/30` → `1/60` |
-| `0x201B2F0C` | `0x3C053D08` | `0x3C053C88` | `1/30` → `1/60` |
-| `0x201C5E5C` | `0x3C043D08` | `0x3C043C88` | `1/30` → `1/60` |
-| `0x20115E40` | `0x3C0541F0` | `0x3C054270` | `30.0f` → `60.0f` |
-| `0x201A016C` | `0x3C0441F0` | `0x3C044270` | `30.0f` → `60.0f` |
-| `0x201B0468` | `0x3C0441F0` | `0x3C044270` | `30.0f` → `60.0f` |
+| Category | Count | Example CW address | Original -> 60 FPS | Purpose |
+|---|---:|---|---|---|
+| Pacing getter | 1 | `0x20037AE0` | `0x8C828FCC` -> `0x24020001` | getter returns 1 (`li v0,1`) |
+| Pacing wait | 1 | `0x20037DAC` | `0x8E248FCC` -> `0x24040001` | wait 1 vblank (`li a0,1`) |
+| `1/30` timestep | 28 | `0x2008A76C` ... `0x201C5E5C` + `0x2016FBD0` | `lui rX,0x3D08` -> `lui rX,0x3C88` | real-time simulation step at 60 FPS |
+| `30.0f` frame conversions | 38 | `0x200534B0` ... `0x201CFB20` | `lui rX,0x41F0` -> `lui rX,0x4270` | sec->frames / per-frame rate conversions |
+
+Full per-address list is in `analisis_ules01456.txt` and in the generated INI (each line is verified against the EBOOT by `build_60fps_v11.py`).
 
 For reference, the injected words are MIPS instructions:
 
@@ -99,19 +74,19 @@ For reference, the injected words are MIPS instructions:
 
 `0x3D088889` vs `0x3C888889`: both constants share the same low half, so one write per site is enough.
 
-**Sites deliberately left alone:** 4 of the 31 `1/30` instructions are not part of the simulation (a distance alpha fade at `0x08860F10`, an unidentified impact/effect at `0x08886990`, a boot/UI ramp at `0x089B78AC`, and a dead instruction at `0x0896FBD0`). The divisions by 30 are also untouched: they are stat/display divisors, not the simulation step.
+**Sites deliberately left alone:** 3 of the 31 `1/30` instructions are not patched (a distance alpha fade at `0x08860F10`, a frame-normalized `(30-counter)*1/30` factor at `0x08886990` that would require a paired counter/threshold change, and a boot/UI ramp at `0x089B78AC`). `0x0896FBD0` was excluded in v1.0 as "dead" but v1.1 confirmed it is live (delay slot of `b 0x0896FBF4`) and patches it together with its paired `30.0f` at `0x0896FC14`. Integer divisions by 30 and ambiguous `30.0f` uses are also untouched (`0x088D9218` dead f14 load, `0x0893572C` is `+30.0` not a frame conversion, `0x089B7894` boot/UI ramp pair).
 
 ### Known behavior and limitations
 
 - **Real-time speed is preserved** for movement, combat, physics and animation: the simulation step and the frame rate change together.
-- **Integer-tick timers may run faster.** Timers that compare the frame counter against a fixed integer threshold (some hitstun, invulnerability and effect durations) are not doubled and can run up to **2x faster** in real time. This is a limitation of the engine, not of the patch.
+- **Integer-tick timers may run faster.** Timers that compare the frame counter against a fixed integer threshold (some hitstun, invulnerability and effect durations) are not doubled and can run up to **2x faster** in real time. v1.1 fixes the identifiable float `30.0f` frame-rate conversions, but fixed integer thresholds were not blindly doubled because they are hard to distinguish safely from non-timer values.
 - A few visual effects (fades, particles) can look different at 60 FPS even when the logic runs at 1x.
 - Loading screens and the boot path keep their original pacing (2 vblanks), because their wait code is intentionally left untouched.
 - 60 FPS doubles the rendering workload. On a weak device, use the native 30 FPS instead.
 
 ### The `30 FPS [Default]` block
 
-In PPSSPP, **disabling a cheat does not undo the memory it already wrote**. To go back to the native 30 FPS after using the 60 FPS block, enable `30 FPS [Default]`: it rewrites the exact original instructions at all 32 patched addresses (the original words are listed in the table above). Do not enable it together with `60 FPS`.
+In PPSSPP, **disabling a cheat does not undo the memory it already wrote**. To go back to the native 30 FPS after using the 60 FPS block, enable `30 FPS [Default]`: it rewrites the exact original instructions at all 68 patched addresses (the original words are verified by the generator script against the EBOOT). Do not enable it together with `60 FPS`.
 
 ### Gameplay code
 
@@ -242,7 +217,7 @@ El parche cambia **las dos caras** del bucle:
 
 Como `timestep x FPS` sigue siendo 1, el combate, las físicas y las animaciones conservan su velocidad original. El global `0x08A88FCC` se deja **a 2** a propósito: el cargador de arranque (`0x08837B40`) y los bucles de carga siguen esperando 2 vblanks, así que las pantallas de carga y el arranque no se tocan.
 
-El bloque completo son **32 escrituras fijas de 32 bits**, todas verificadas contra el EBOOT antes de generarse:
+El bloque completo son **68 escrituras fijas de 32 bits** (2 de pacing + 28 de `1/30` + 38 de `30.0f`), todas verificadas contra el EBOOT antes de generarse:
 
 | Dirección CW | Original | 60 FPS | Función |
 |---|---|---|---|
@@ -288,7 +263,7 @@ Como referencia, las palabras inyectadas son instrucciones MIPS:
 
 `0x3D088889` y `0x3C888889` comparten la mitad baja, por eso basta una escritura por sitio.
 
-**Sitios que se dejan intactos:** 4 de las 31 instrucciones `1/30` no forman parte de la simulación (un fundido alfa por distancia en `0x08860F10`, un impacto/efecto no identificado en `0x08886990`, una rampa de arranque/UI en `0x089B78AC` y una instrucción muerta en `0x0896FBD0`). Las divisiones por 30 tampoco se tocan: son divisores de estadísticas/visualización, no el paso de simulación.
+**Sitios que se dejan intactos:** 3 de las 31 instrucciones `1/30` no se parchean (fundido alfa por distancia en `0x08860F10`, factor `(30-contador)*1/30` normalizado por frames en `0x08886990` que requeriría cambiar también el umbral/contador, y rampa de arranque/UI en `0x089B78AC`). `0x0896FBD0` se excluyó en v1.0 como "muerta", pero la v1.1 confirmó que está viva (delay slot de `b 0x0896FBF4`) y la parchea junto con su `30.0f` emparejado en `0x0896FC14`. También se dejan intactas divisiones por 30 ambiguas y usos de `30.0f` no convertibles (`0x088D9218` carga muerta en f14, `0x0893572C` suma `+30.0` y no es conversión de frames, `0x089B7894` rampa UI/arranque).
 
 ### Comportamiento conocido y limitaciones
 
@@ -300,7 +275,7 @@ Como referencia, las palabras inyectadas son instrucciones MIPS:
 
 ### El bloque `30 FPS [Predeterminado]`
 
-En PPSSPP, **desactivar un truco no deshace la memoria que ya escribió**. Para volver a los 30 FPS nativos después de usar el bloque de 60 FPS, activa `30 FPS [Predeterminado]`: vuelve a escribir las instrucciones originales exactas en las 32 direcciones parcheadas (las palabras originales están en la tabla de arriba). No lo actives junto con `60 FPS`.
+En PPSSPP, **desactivar un truco no deshace la memoria que ya escribió**. Para volver a los 30 FPS nativos después de usar el bloque de 60 FPS, activa `30 FPS [Predeterminado]`: vuelve a escribir las instrucciones originales exactas en las 68 direcciones parcheadas (las palabras originales las verifica el script generador contra el EBOOT). No lo actives junto con `60 FPS`.án en la tabla de arriba). No lo actives junto con `60 FPS`.
 
 ### Código de jugabilidad
 
@@ -353,7 +328,7 @@ DBZ_TTT_Cheats_Pack/
 
 ### Notas importantes
 
-- **Activa solo un bloque de frames a la vez.** `60 FPS` y `30 FPS [Predeterminado]` escriben las mismas 32 direcciones.
+- **Activa solo un bloque de frames a la vez.** `60 FPS` y `30 FPS [Predeterminado]` escriben las mismas 68 direcciones.
 - **Desactivar un truco no lo deshace.** Para volver a 30 FPS después de usar 60 FPS, activa `30 FPS [Predeterminado]`, no basta con desactivar `60 FPS`.
 - Como los INI en inglés y español comparten el mismo nombre de archivo, mantén solo **uno** de ellos en la carpeta `Cheats` a la vez.
 - Los códigos están hechos para **EUR `ULES-01456` v1.00**. Otras regiones o revisiones pueden tener direcciones distintas.

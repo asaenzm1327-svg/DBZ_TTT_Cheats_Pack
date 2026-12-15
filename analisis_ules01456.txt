@@ -135,13 +135,13 @@ basta cambiar el lui:
 
   lui  rX, 0x3D08  ->  lui  rX, 0x3C88
 
-Censo completo: 31 instrucciones "lui 0x3D08" en .text. Se parchean 27 y se
-excluyen 4:
+Censo completo: 31 instrucciones "lui 0x3D08" en .text. Se parchean 28 y se
+excluyen 3 (v1.1):
 
   EXCLUIDO 0x08860F10  fade alfa por distancia (visual, no simulacion)
-  EXCLUIDO 0x08886990  impacto/efecto no identificado
+  EXCLUIDO 0x08886990  factor (30-contador)*1/30 normalizado por frames (requiere par contador+umbral)
   EXCLUIDO 0x089B78AC  rampa de arranque/UI, solo llamada desde 0x08806AA4
-  EXCLUIDO 0x0896FBD0  instruccion muerta (se sobrescribe inmediatamente)
+  (v1.1) 0x0896FBD0 YA NO se excluye: delay slot vivo de b 0x0896FBF4; se completa con ori 0x8889 en 0x0896FBF4. Se parchea junto con 0x0896FC14.
 
 Los 27 sitios parcheados (direccion ELF):
 
@@ -150,7 +150,7 @@ Los 27 sitios parcheados (direccion ELF):
   0x08915130  0x08915170  0x089151B0  0x08915E14  0x08917178
   0x0891727C  0x0893D2E4  0x089A0150  0x089A12C0  0x089A1D6C
   0x089A1DD8  0x089A21D8  0x089A4094  0x089AD500  0x089B0440
-  0x089B2F0C  0x089C5E5C
+  0x089B2F0C  0x089C5E5C  0x0896FBD0
 
 Caso especial 0x088D1920: no tiene un "ori 0x8889" contiguo porque el lui esta
 en el delay slot de "bnez a1, 0x088D1950" (0x088D191C). En la ruta tomada, el
@@ -170,21 +170,26 @@ que representen el paso de simulacion.
 
 
 --------------------------------------------------------------------------------
-6. CONSTANTES 30.0f EMPAREJADAS CON 1/30
+6. CONSTANTES 30.0f (FRAME-RATE)
 --------------------------------------------------------------------------------
-De las ~70 instrucciones "lui 0x41F0" (30.0f) del EBOOT, solo 3 comparten
-funcion con un 1/30 parcheado y convierten cantidad <-> frames. Se cambian a
-60.0f (0x4270) para conservar la cantidad en tiempo real:
+v1.0 parcheó solo 3 "lui 0x41F0" (30.0f) emparejadas con 1/30 en la misma función.
+Auditoría v1.1: se identificaron 35 constantes 30.0f adicionales usadas en conversiones
+de frame-rate (mul.s por 30.0 + trunc/cvt.w para segundos->frames, o mul.s por 30.0
+seguido de div.s para tasa por frame). Se cambian a 60.0f (0x4270) para conservar
+cantidad/ritmo en tiempo real a 60 FPS. Total 30.0f parcheadas: 38.
+
+Casos originales (v1.0):
 
   0x08915E40  rate = cantidad / (duracion * 30)        -> / (duracion * 60)
   0x089A016C  frames = trunc(duracion * 30); v0 = 30000/frames
                                                        -> frames x 60; v0/2
   0x089B0468  rate = 1.0 / (duracion * 30)             -> / (duracion * 60)
 
-Las ~67 restantes son conversiones de segundos o datos de autor y no se tocan.
+Añadidas en v1.1 (sec->frames / rate): 0x088534B0,0x08877648,0x08882890,0x0888E114,0x08894E64,0x0889AD9C,0x0889BA70,0x0889BB7C,0x088B0F78,0x088D13E4,0x088D5300,0x088D5308,0x088DAE70,0x088EDE94,0x0891AF28,0x0892098C,0x08928954,0x08928A60,0x08942A64,0x08942A94,0x08942AB8,0x08942E14,0x0894C110,0x0896762C,0x0896FC14,0x08976050,0x089A00EC,0x089A1314,0x089A2F40,0x089A2F84,0x089A33F0,0x089A3434,0x089A4624,0x089CA110,0x089CFB20.
+Excluidas (ambiguas/no frame-rate): 0x088D9218 (carga muerta f14), 0x0893572C (+30.0, no *30), 0x089B7894 (rampa UI/arranque).
 
-Total del bloque 60 FPS: 32 escrituras de 32 bits
-  2 instrucciones de pacing + 27 constantes 1/30 + 3 constantes 30.0f
+Total del bloque 60 FPS: 68 escrituras de 32 bits
+  2 instrucciones de pacing + 28 constantes 1/30 + 38 constantes 30.0f
 
 
 --------------------------------------------------------------------------------
@@ -242,12 +247,11 @@ Script: build_60fps.py (Python 3) + Capstone MIPS32 LE.
 
 Antes de emitir cada linea se comprueba contra el EBOOT:
   - la palabra original de las 2 instrucciones de pacing;
-  - que los 27 sitios sean "lui" con inmediato 0x3D08 y que el 1/30 se
-    construya de verdad con "ori 0x8889" (o la ruta especial 0x088D1920);
-  - que los 3 sitios de 30.0f sean "lui 0x41F0" y tengan un 1/30 a menos de
-    0x100 bytes (misma funcion);
+  - que los 28 sitios 1/30 sean "lui" con inmediato 0x3D08 y que el 1/30 se
+    construya de verdad con "ori 0x8889" (o rutas especiales 0x088D1920 / 0x0896FBD0);
+  - que los 38 sitios de 30.0f sean "lui 0x41F0" (y los 3 originales tengan un 1/30 cercano);
   - que la inicializacion nativa escriba 2 ("ori s2,zero,2" + "sw s2,-0x7034");
-  - que no haya direcciones duplicadas y que el bloque tenga 32 lineas.
+  - que no haya direcciones duplicadas y que el bloque tenga 68 lineas.
 
 Si una sola comprobacion falla, el script aborta sin generar el INI.
 
